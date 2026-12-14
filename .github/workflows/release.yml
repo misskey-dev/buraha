@@ -9,6 +9,9 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - name: Install pnpm
@@ -20,5 +23,4 @@ jobs:
         run: |
           pnpm i --frozen-lockfile
           pnpm build
-          echo "//registry.npmjs.org/:_authToken=$NODE_AUTH_TOKEN" >> ~/.npmrc
           pnpm publish --access public --no-git-checks
