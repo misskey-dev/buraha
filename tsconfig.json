@@ -4,6 +4,7 @@
     "useDefineForClassFields": true,
     "module": "ESNext",
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
     "skipLibCheck": true,
 
     /* Linting */
@@ -16,6 +17,7 @@
 		"declaration": true,
 		"declarationMap": true,
 		"sourceMap": true,
+    "rootDir": "./src/",
 		"outDir": "./built/",
   },
   "include": ["src"]
