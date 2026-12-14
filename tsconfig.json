@@ -17,7 +17,7 @@
 		"declaration": true,
 		"declarationMap": true,
 		"sourceMap": true,
-    "rootDir": "./src/",
+		"rootDir": "./src/",
 		"outDir": "./built/",
   },
   "include": ["src"]
