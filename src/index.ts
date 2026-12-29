@@ -10,8 +10,22 @@ function base83decode(source: string) {
   return result;
 }
 
-function dcos(dividend: number, divisor: number) {
-  return Math.cos(Math.PI * dividend / divisor);
+function transform(source: Float32Array, width: number, height: number) {
+  const target = new Float32Array(source.length);
+  for (let w = 0; w < width; w++) {
+    for (let x = 0; x < width; x++) {
+      const basis =
+        (3 * Math.cos((Math.PI * x * (w + 0.5)) / width)) /
+        (2 + Math.cos((Math.PI * x) / width));
+      for (let y = 0; y < height; y++) {
+        for (let i = 0; i < 3; i++) {
+          target[(w * height + y) * 3 + i] +=
+            source[(y * width + x) * 3 + i] * basis;
+        }
+      }
+    }
+  }
+  return target;
 }
 
 function dc(source: number, target: Float32Array) {
@@ -36,10 +50,43 @@ function acInner(source: number) {
   return Math.sign(value) * Math.abs(value) ** 2;
 }
 
+const resources = new WeakMap<WebGL2RenderingContext, readonly [program: WebGLProgram, texture: WebGLTexture]>();
+
+let shared: HTMLCanvasElement | OffscreenCanvas | undefined;
+
 export function render(
   source: string,
   target: HTMLCanvasElement | OffscreenCanvas,
   punch = 1
+) {
+  const { width, height } = target;
+  if (!width || !height) {
+    return;
+  }
+  const context = target.getContext("2d") as CanvasRenderingContext2D | null;
+  if (!context) {
+    return draw(source, target, punch);
+  }
+  if (!shared || (shared.getContext("webgl2") as WebGL2RenderingContext).isContextLost()) {
+    shared =
+      typeof document === "undefined"
+        ? new OffscreenCanvas(width, height)
+        : document.createElement("canvas");
+  }
+  if (shared.width !== width) {
+    shared.width = width;
+  }
+  if (shared.height !== height) {
+    shared.height = height;
+  }
+  draw(source, shared, punch);
+  context.drawImage(shared, 0, 0);
+}
+
+function draw(
+  source: string,
+  target: HTMLCanvasElement | OffscreenCanvas,
+  punch: number
 ) {
   const size = base83decode(source[0]);
   const width = (size % 9) + 1;
@@ -57,95 +104,18 @@ export function render(
       dc(base83decode(source.slice(2, 6)), parameters.subarray(0, 3));
     }
   }
-  const colors = new Float32Array(width * height * 3);
-  for (let i = 0; i < width * height; i++) {
-    const w = i % width;
-    const h = height - 1 - (i - w) / width;
-    const target = colors.subarray(i * 3, (i + 1) * 3);
-    for (let y = 0; y < height; y++) {
-      const z = dcos(y * h, height);
-      for (let x = 0; x < width; x++) {
-        const basis = z * dcos(x * w, width);
-        const source = parameters.subarray(
-          y * width * 3 + x * 3,
-          y * width * 3 + (x + 1) * 3
-        );
-        for (let i = 0; i < 3; i++) {
-          target[i] += source[i] * basis;
-        }
-      }
-    }
+  const colors = transform(
+    transform(parameters, width, height),
+    height,
+    width
+  );
+  const gl = target.getContext("webgl2")! as WebGL2RenderingContext;
+  if (gl.isContextLost()) {
+    return;
   }
-  const gl = target.getContext("webgl2")!;
-  const vertexShader = gl.createShader(gl.VERTEX_SHADER)!;
-  gl.shaderSource(
-    vertexShader,
-    `#version 300 es
-in vec2 a;` +
-      `in vec2 b;` +
-      `out vec2 c;` +
-      `void main(){` +
-      `gl_Position=vec4(a,0.,1.);` +
-      `c=b;` +
-      `}`
-  );
-  gl.compileShader(vertexShader);
-  const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER)!;
-  gl.shaderSource(
-    fragmentShader,
-    // prettier-ignore
-    `#version 300 es
-precision mediump float;` +
-      `in vec2 c;` +
-      `uniform sampler2D d;` +
-      `out vec4 e;` +
-      `vec3 f(vec3 a,vec3 b,vec3 c,vec3 d,float e){` +
-      `float f=e*e,` +
-            `g=f*e;` +
-      `return(d/2.-c*3./2.+b*3./2.-a/2.)*g+(a-b*5./2.+c*2.-d/2.)*f+(c/2.-a/2.)*e+b;` +
-      `}` +
-      `void main(){` +
-      `vec2 g=vec2(${width},${height}),` +
-           `h=c*g+vec2(1.,0.),` +
-           `i=fract(h);` +
-      `h=(floor(h)-.5)/g;` +
-      `vec3 k=f(f(texture(d,h+vec2(-1.)/g).rgb,texture(d,h+vec2(0.,-1.)/g).rgb,texture(d,h+vec2(1.,-1.)/g).rgb,texture(d,h+vec2(2.,-1.)/g).rgb,i.x),f(texture(d,h+vec2(-1.,0.)/g).rgb,texture(d,h).rgb,texture(d,h+vec2(1.,0.)/g).rgb,texture(d,h+vec2(2.,0.)/g).rgb,i.x),f(texture(d,h+vec2(-1.,1.)/g).rgb,texture(d,h+vec2(0.,1.)/g).rgb,texture(d,h+vec2(1.)/g).rgb,texture(d,h+vec2(2.,1.)/g).rgb,i.x),f(texture(d,h+vec2(-1.,2.)/g).rgb,texture(d,h+vec2(0.,2.)/g).rgb,texture(d,h+vec2(1.,2.)/g).rgb,texture(d,h+vec2(2.)/g).rgb,i.x),i.y),` +
-           `l=pow(abs(k),vec3(1./2.4))*1.055-vec3(.055);` +
-      `l=mix(k*12.92,l,step(.0031308,k));` +
-      `e=vec4(l,1.);` +
-      `}`
-  );
-  gl.compileShader(fragmentShader);
-  const program = gl.createProgram()!;
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
-  gl.linkProgram(program);
+  const [program, texture] = resources.get(gl) ?? setup(gl);
   gl.useProgram(program);
-  const positionBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-  gl.bufferData(
-    gl.ARRAY_BUFFER,
-    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-    gl.STATIC_DRAW
-  );
-  const texCoordBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, texCoordBuffer);
-  gl.bufferData(
-    gl.ARRAY_BUFFER,
-    new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
-    gl.STATIC_DRAW
-  );
-  const aPosition = gl.getAttribLocation(program, "a");
-  gl.enableVertexAttribArray(aPosition);
-  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-  gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
-  const aTexCoord = gl.getAttribLocation(program, "b");
-  gl.enableVertexAttribArray(aTexCoord);
-  gl.bindBuffer(gl.ARRAY_BUFFER, texCoordBuffer);
-  gl.vertexAttribPointer(aTexCoord, 2, gl.FLOAT, false, 0, 0);
-  const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(
     gl.TEXTURE_2D,
     0,
@@ -157,11 +127,61 @@ precision mediump float;` +
     gl.FLOAT,
     colors
   );
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function setup(gl: WebGL2RenderingContext) {
+  const vertexShader = gl.createShader(gl.VERTEX_SHADER)!;
+  gl.shaderSource(
+    vertexShader,
+    `#version 300 es
+out vec2 a;` +
+      `void main(){` +
+      `a=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;` +
+      `gl_Position=vec4(a*2.-1.,0.,1.);` +
+      `a.y=1.-a.y;` +
+      `}`
+  );
+  gl.compileShader(vertexShader);
+  const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER)!;
+  gl.shaderSource(
+    fragmentShader,
+    // prettier-ignore
+    `#version 300 es
+precision highp float;` +
+      `in vec2 a;` +
+      `uniform sampler2D b;` +
+      `out vec4 c;` +
+      `void main(){` +
+      `vec2 d=vec2(textureSize(b,0)),` +
+           `e=a*d-.5,` +
+           `f=fract(e),` +
+           `g=1.-f,` +
+           `h=(4.-6.*f*f+3.*f*f*f)/6.,` +
+           `j=g*g*g/6.+h,` +
+           `k=1.-j,` +
+           `l=(e-f-.5+h/j)/d,` +
+           `m=(e-f+1.5+f*f*f/6./k)/d;` +
+      `vec3 n=max(mix(mix(texture(b,m),texture(b,vec2(l.x,m.y)),j.x),mix(texture(b,vec2(m.x,l.y)),texture(b,l),j.x),j.y).rgb,0.);` +
+      `c=vec4(mix(n*12.92,pow(n,vec3(1./2.4))*1.055-.055,step(.0031308,n)),1.);` +
+      `}`
+  );
+  gl.compileShader(fragmentShader);
+  const program = gl.createProgram()!;
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fragmentShader);
+  gl.linkProgram(program);
+  const texture = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  const uTexture = gl.getUniformLocation(program, "d");
-  gl.uniform1i(uTexture, 0);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const result = [program, texture] as const;
+  resources.set(gl, result);
+  gl.canvas.addEventListener("webglcontextlost", () => resources.delete(gl), {
+    once: true,
+  });
+  return result;
 }
