@@ -23,4 +23,4 @@ jobs:
         run: |
           pnpm i --frozen-lockfile
           pnpm build
-          pnpm publish --access public --no-git-checks
+          pnpm stage publish --access public --no-git-checks
